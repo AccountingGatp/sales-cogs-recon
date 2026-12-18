@@ -70,6 +70,8 @@
     .badge { display:inline-block; padding:3px 7px; border-radius:999px; font-size:12px; font-weight:700; }
     .badge.no { background:var(--green-2); color:var(--green); }
     .badge.yes { background:var(--red-2); color:var(--red); }
+    .invoice-class-filter summary { list-style:none; }
+    .invoice-class-filter summary::-webkit-details-marker { display:none; }
     @media(max-width:900px) { .sidebar { width:180px; } .app-shell { margin-left:180px; } .uploads,.cards,.tie-grid { grid-template-columns:1fr 1fr; } }
     @media(max-width:620px) { .sidebar { position:static; width:100%; height:auto; } .sidebar-brand { height:64px; } .sidebar-nav { flex-direction:row; overflow-x:auto; } .nav-section { display:none; } .nav-item { width:auto; white-space:nowrap; } .app-shell { margin-left:0; } header{padding:16px} main{padding:12px}.uploads,.cards,.tie-grid{grid-template-columns:1fr}.actions{align-items:flex-start;flex-wrap:wrap}#status{width:100%;margin-left:0} }
   </style>
@@ -126,10 +128,6 @@
       <div class="card panel"><label>Invoices to import</label><b id="invoice-count">0</b></div>
       <div class="card green panel"><label>Missing products</label><b id="product-count">0</b></div>
     </section>
-    <section class="tie-grid" id="ties-section">
-      <div class="tie panel"><h3>Sales tie-out</h3><div id="sales-tie"></div></div>
-      <div class="tie panel"><h3>COGS tie-out</h3><div id="cogs-tie"></div></div>
-    </section>
     <div class="notice" id="warnings"></div>
     <section class="panel" id="outputs-section">
       <div class="tabs">
@@ -146,16 +144,27 @@
       <div class="tab-content" id="tab-modify-invoices"></div>
       <div class="tab-content" id="tab-modify-bills"></div>
       <div class="tab-content" id="tab-products"></div>
-      <div class="tab-content" id="tab-invoices"></div>
+      <div class="tab-content" id="tab-invoices">
+        <div id="invoice-controls" style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
+          <input id="invoice-search" type="search" placeholder="Search Invoice Number or Description" aria-label="Search Sales Invoices" style="min-width:260px;padding:8px">
+        </div>
+        <div id="invoice-table"></div>
+      </div>
       <div class="tab-content" id="tab-bills"></div>
       <div class="tab-content" id="tab-credits"></div>
-      <div class="tab-content" id="tab-summary"></div>
+      <div class="tab-content" id="tab-summary">
+        <section class="tie-grid" id="ties-section">
+          <div class="tie panel"><h3>Sales tie-out</h3><div id="sales-tie"></div></div>
+          <div class="tie panel"><h3>COGS tie-out</h3><div id="cogs-tie"></div></div>
+        </section>
+        <div id="summary-table"></div>
+      </div>
     </section>
   </div>
 </main>
 </div>
 <script>
-const state = {sql:null, ledger:null, products:null, result:null};
+const state = {sql:null, ledger:null, products:null, result:null, invoiceSearch:'', invoiceAppliedClasses:null, invoiceFilterOpen:false};
 const files = {};
 
 function setUpload(id, file) {
@@ -269,11 +278,14 @@ function excelDateSerialText(v){const s=excelSerial(v);return s==null?'':String(
 function readSqlRow(r){
   const date=r.DateFilled, rx=r.Rxnumber, drug=r.DispensedItemName;
   const serial=excelSerial(date);
+  const total=num(r.TotalPricePaid);
+  const fee=num(r.DispensingFeePaid);
   return {
     rx:textNum(rx), serial, key:textNum(rx)+String(serial),
     date, dateText:dateText(date), drug:cleanText(drug),
     ce:isNullText(r.CoveredEntity)?null:cleanText(r.CoveredEntity),
-    primary:cleanText(r.Primary), total:num(r.TotalPricePaid), fee:num(r.DispensingFeePaid)||0,
+    primary:cleanText(r.Primary), total,
+    fee:total==null?0:(fee==null?0:round2(fee)),
     cogs:round2(num(r.COGS)||0), raw:r
   };
 }
@@ -337,9 +349,24 @@ function reconcile(sqlRows, ledgerRows, productRows){
 
   function expectedInvoice(r){
     const leaf=r.ce;
-    const cls=leaf===null?'':leaf;
+    let cls='Consolidated:Non 340B';
+    let reconciliationClass='Non 340B';
+    if(leaf!=null){
+      const covered=normalizeName(leaf);
+      if(covered==='fpcc'){
+        cls='Consolidated:FPCC';
+        reconciliationClass='FPCC';
+      }else if(covered==='sagebrush'||covered==='sagebrush health'){
+        cls='Consolidated:Sagebrush Health';
+        reconciliationClass='Sagebrush Health';
+      }else{
+        cls='Review required: '+cleanText(leaf);
+        reconciliationClass=null;
+      }
+    }
     const total=r.total==null?null:round2(r.total);
-    return {leaf,cls,drug:r.drug,total,fee:r.fee,customer:r.primary};
+    const fee=total==null?0:r.fee;
+    return {leaf,cls,reconciliationClass,drug:r.drug,total,fee,customer:r.primary};
   }
   function expectedBill(r){
     let vendor='AmeriSource', cls='Non 340B';
@@ -362,7 +389,7 @@ function reconcile(sqlRows, ledgerRows, productRows){
     const expTotal=exp.total==null?0:round2(exp.total+(exp.fee||0));
     if(!match){
       if(exp.total!=null&&Math.abs(expTotal)>0.005){
-        imports.push({drugs:[{num:r.key,customer:r.primary,date:r.dateText,item:exp.drug,description:exp.drug,qty:1,rate:exp.total,amount:exp.total,qtyFee:exp.fee,cls:exp.cls}],row:r});
+        imports.push({drugs:[{num:r.key,customer:r.primary,date:r.dateText,item:exp.drug,description:exp.drug,qty:1,rate:exp.total,amount:exp.total,fee:exp.fee,cls:exp.cls}],row:r});
       }
       return;
     }
@@ -394,11 +421,6 @@ function reconcile(sqlRows, ledgerRows, productRows){
       return;
     }
 
-    if(Math.abs(round2(g.ar)-expTotal)<=0.005){
-      // Split _1 can also be a valid primary/secondary booking.
-      return;
-    }
-
     const steps=[];
     const drugLines=g.lines.filter(x=>x.account.toLowerCase()==='sales of product income');
     const feeLines=g.lines.filter(x=>x.account.toLowerCase()==='fees'||x.account.toLowerCase()==='transaction fees');
@@ -418,7 +440,8 @@ function reconcile(sqlRows, ledgerRows, productRows){
       else steps.push('Change fee line amount to '+exp.fee.toFixed(2));
     }
     const allLineClasses=[...new Set(g.lines.map(x=>cleanText(x.itemClass)))].filter(Boolean);
-    if(g.lines.some(x=>!x.itemClass||normalizeName(x.itemClass)!==normalizeName(exp.cls)))steps.push('Change class on every line to '+exp.cls);
+    if(exp.reconciliationClass&&g.lines.some(x=>!x.itemClass||normalizeName(x.itemClass)!==normalizeName(exp.reconciliationClass)))steps.push('Change class on every line to '+exp.cls);
+    if(!exp.reconciliationClass)steps.push('Review CoveredEntity value "'+cleanText(exp.leaf)+'"; no class has been assigned');
     const names=[...g.names].map(normalizeName);
     if(!names.includes(normalizeName(exp.customer)))steps.push('Change customer to "'+exp.customer+'"');
     if([...g.dates].length&&![...g.dates].includes(r.serial))steps.push('Change date to '+r.dateText);
@@ -658,10 +681,15 @@ function reconcile(sqlRows, ledgerRows, productRows){
   };
 }
 
-function renderTable(containerId, rows){
+function renderTable(containerId, rows, headers){
   const el=document.getElementById(containerId);
-  if(!rows||!rows.length){el.innerHTML='<div class="table-wrap"><table><tbody><tr><td>No rows</td></tr></tbody></table></div>';return;}
-  const cols=Object.keys(rows[0]);
+  const cols=headers||((rows&&rows.length)?Object.keys(rows[0]):[]);
+  if(!cols.length){el.innerHTML='<div class="table-wrap"><table><tbody><tr><td>No rows</td></tr></tbody></table></div>';return;}
+  if(!rows||!rows.length){
+    el.innerHTML='<div class="table-wrap"><table><thead><tr>'+cols.map(c=>'<th>'+escapeHtml(c)+'</th>').join('')+'</tr></thead><tbody>'+
+      '<tr><td colspan="'+cols.length+'">No rows</td></tr></tbody></table></div>';
+    return;
+  }
   el.innerHTML='<div class="table-wrap"><table><thead><tr>'+cols.map(c=>'<th>'+escapeHtml(c)+'</th>').join('')+'</tr></thead><tbody>'+
     rows.map(r=>'<tr>'+cols.map(c=>{
       let v=r[c]; if(typeof v==='number')v=round2(v).toFixed(2);
@@ -671,6 +699,162 @@ function renderTable(containerId, rows){
     }).join('')+'</tr>').join('')+'</tbody></table></div>';
 }
 function escapeHtml(v){return String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));}
+function buildProductImportRows(rows){
+  return rows.map(row=>({
+    'Product/Service Name':row['Product/Service Name']||'',
+    'Sales Description':row['Product/Service Name']||row.Description||'',
+    'SKU':'',
+    'Type':row['Item type']||'Service',
+    'Sales Price / Rate':'',
+    'Income Account':row['Income Account']||'Sales of Product Income',
+    'Purchase Description':row['Product/Service Name']||row.Description||'',
+    'Purchase Cost':'',
+    'Expense Account':'',
+    'Quantity on Hand':'',
+    'Reorder Point':'',
+    'Inventory Asset Account':'',
+    'Quantity as-of Date':''
+  }));
+}
+function buildInvoiceImportRows(rows){
+  return rows.map(row=>({
+    'DateFilled':row['Transaction Date']||row.DateFilled||'',
+    'Invoice No.':row['Invoice No']||row['Invoice No.']||'',
+    'Description':row.Description||row.Item||'',
+    'Customer':row.Customer||'',
+    'Amount':row.Amount!=null?row.Amount:'',
+    'Class':row.Class||''
+  }));
+}
+function buildBillImportRows(rows){
+  return rows.map(row=>({
+    'Bill Date':row['Bill date']||'',
+    'Bill no':row['Bill no']||'',
+    'Description':row.Description||'',
+    'Vendor name':row.Vendor||'',
+    'Class':row.Class||'',
+    'Account':row.Account||'',
+    'Amount':row.Amount!=null?row.Amount:''
+  }));
+}
+function buildCreditImportRows(rows){
+  return rows.map(row=>({
+    'Credit Date':row['Vendor Credit date']||'',
+    'Ref no':row['Vendor Credit no']||'',
+    'Description':row.Description||'',
+    'Vendor name':row.Vendor||'',
+    'Class':row.Class||'',
+    'Account':row.Account||'',
+    'Amount':row.Amount!=null?row.Amount:''
+  }));
+}
+const INVOICE_CLASS_OPTIONS=[
+  'Consolidated:Non 340B',
+  'Consolidated:FPCC',
+  'Consolidated:Sagebrush Health'
+];
+function setupInvoiceFilter(rows){
+  const search=document.getElementById('invoice-search');
+  const values=INVOICE_CLASS_OPTIONS;
+  if(state.invoiceAppliedClasses==null)state.invoiceAppliedClasses=new Set(values);
+  if(document.body.dataset.invoiceFilterOutside!=='true'){
+    document.body.dataset.invoiceFilterOutside='true';
+    document.addEventListener('click',e=>{
+      if(e.target.closest('#invoice-class-filter-button')||e.target.closest('#invoice-class-filter-menu'))return;
+      const menu=document.getElementById('invoice-class-filter-menu');
+      if(menu){
+        menu.style.display='none';
+        state.invoiceFilterOpen=false;
+      }
+    });
+  }
+  if(search.dataset.initialized!=='true'){
+    search.value=state.invoiceSearch;
+    search.dataset.initialized='true';
+    search.addEventListener('input',()=>{
+      state.invoiceSearch=search.value;
+      renderInvoiceTable(rows);
+    });
+  }
+  renderInvoiceTable(rows);
+}
+function renderInvoiceTable(rows){
+  const search=state.invoiceSearch.trim().toLowerCase();
+  const applied=state.invoiceAppliedClasses;
+  const filtered=rows.filter(row=>{
+    const invoice=cleanText(row['Invoice No.']||row['Invoice No']).toLowerCase();
+    const description=cleanText(row.Description||row.Item).toLowerCase();
+    const matchesSearch=!search||invoice.includes(search)||description.includes(search);
+    const matchesClass=!applied||applied.has(cleanText(row.Class));
+    return matchesSearch&&matchesClass;
+  });
+  const values=INVOICE_CLASS_OPTIONS;
+  const selected=state.invoiceAppliedClasses||new Set(values);
+  const filterButton='<button type="button" id="invoice-class-filter-button" aria-label="Filter Class" title="Filter Class" style="margin-left:4px;padding:0;background:none;color:inherit;cursor:pointer;line-height:1"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" style="vertical-align:middle;fill:currentColor"><path d="M1.5 2h13l-5 6v4l-3 2V8l-5-6z"/></svg></button>';
+  const cols=['DateFilled','Invoice No.','Description','Customer','Amount','Class'];
+  let html='<div class="table-wrap"><table><thead><tr>';
+  html+=cols.map(c=>'<th>'+escapeHtml(c)+(c==='Class'?filterButton:'')+'</th>').join('');
+  html+='</tr></thead><tbody>';
+  if(!filtered.length){
+    html+='<tr><td colspan="'+cols.length+'">No rows</td></tr>';
+  }else{
+    html+=filtered.map(r=>'<tr>'+cols.map(c=>{
+      let v=r[c]; if(typeof v==='number')v=round2(v).toFixed(2);
+      return '<td>'+escapeHtml(v)+'</td>';
+    }).join('')+'</tr>').join('');
+  }
+  html+='</tbody></table></div>';
+  document.getElementById('invoice-table').innerHTML=html;
+
+  let menu=document.getElementById('invoice-class-filter-menu');
+  if(!menu){
+    menu=document.createElement('div');
+    menu.id='invoice-class-filter-menu';
+    document.body.appendChild(menu);
+  }
+  menu.style.cssText='display:none;position:fixed;z-index:1000;min-width:220px;background:white;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px;text-align:left';
+  menu.innerHTML='<label style="display:block"><input type="checkbox" id="invoice-select-all" '+(selected.size===values.length?'checked':'')+'> Select All</label>'+
+    values.map(value=>'<label style="display:block"><input type="checkbox" class="invoice-class-value" value="'+escapeHtml(value)+'" '+(selected.has(value)?'checked':'')+'> '+escapeHtml(value)+'</label>').join('')+
+    '<div style="margin-top:8px"><button type="button" id="invoice-filter-apply">Apply</button> <button type="button" id="invoice-filter-clear" class="secondary">Clear Filter</button></div>';
+
+  const filterButtonEl=document.getElementById('invoice-class-filter-button');
+  if(filterButtonEl){
+    filterButtonEl.addEventListener('click',e=>{
+      e.stopPropagation();
+      const rect=filterButtonEl.getBoundingClientRect();
+      menu.style.display=menu.style.display==='block'?'none':'block';
+      state.invoiceFilterOpen=menu.style.display==='block';
+      if(state.invoiceFilterOpen){
+        const left=Math.min(rect.left,window.innerWidth-menu.offsetWidth-8);
+        menu.style.left=Math.max(8,left)+'px';
+        menu.style.top=(rect.bottom+4)+'px';
+      }
+    });
+  }
+  const selectAll=document.getElementById('invoice-select-all');
+  if(selectAll){
+    selectAll.addEventListener('change',e=>{
+      menu.querySelectorAll('.invoice-class-value').forEach(cb=>cb.checked=e.target.checked);
+    });
+  }
+  const apply=document.getElementById('invoice-filter-apply');
+  if(apply){
+    apply.addEventListener('click',()=>{
+      const checked=[...menu.querySelectorAll('.invoice-class-value')].filter(cb=>cb.checked).map(cb=>cb.value);
+      state.invoiceAppliedClasses=new Set(checked);
+      state.invoiceFilterOpen=false;
+      if(menu)menu.style.display='none';
+      renderInvoiceTable(rows);
+    });
+  }
+  const clear=document.getElementById('invoice-filter-clear');
+  if(clear){
+    clear.addEventListener('click',()=>{
+      state.invoiceAppliedClasses=new Set(values);
+      renderInvoiceTable(rows);
+    });
+  }
+}
 function render(r){
   document.getElementById('status').textContent='Reconciliation complete.';
   document.getElementById('results').style.display='block';
@@ -687,14 +871,18 @@ function render(r){
     'If a November or half-month pull has CoveredEntity all NULL while drug names indicate FPCC, use a tagged full-month pull and review vendor/class fixes.'
   ];
   document.getElementById('warnings').innerHTML=warnings.map(x=>'• '+escapeHtml(x)).join('<br>');
-  renderTable('tab-delete',r.deleteRows);
-  renderTable('tab-modify-invoices',r.modifiedInvoiceRows);
-  renderTable('tab-modify-bills',r.modifiedBillRows);
-  renderTable('tab-products',r.missingRows);
-  renderTable('tab-invoices',r.invoiceImportRows);
-  renderTable('tab-bills',r.billImportRows);
-  renderTable('tab-credits',r.creditImportRows);
-  renderTable('tab-summary',r.summaryRows);
+  renderTable('tab-delete',r.deleteRows,['#','Txn type','Number','Date','Customer / vendor','Amount','Reason','Confirm with pharmacy first?']);
+  renderTable('tab-modify-invoices',r.modifiedInvoiceRows,['#','Invoice No.','Date','Customer in books','Drug','Invoice total now','Drug amount (data)','Fee (data)','Class should be','Change customer to','Invoice total after','What to do']);
+  renderTable('tab-modify-bills',r.modifiedBillRows,['#','Txn type','Bill no','Date','Vendor in books','Drug','Amount now','Change vendor to','Change class to','Change amount to','Amount after','What to do']);
+  const frontendProductRows=buildProductImportRows(r.missingRows);
+  renderTable('tab-products',frontendProductRows,['Product/Service Name','Sales Description','SKU','Type','Sales Price / Rate','Income Account','Purchase Description','Purchase Cost','Expense Account','Quantity on Hand','Reorder Point','Inventory Asset Account','Quantity as-of Date']);
+  const frontendInvoiceRows=buildInvoiceImportRows(r.invoiceImportRows);
+  setupInvoiceFilter(frontendInvoiceRows);
+  const frontendBillRows=buildBillImportRows(r.billImportRows);
+  renderTable('tab-bills',frontendBillRows,['Bill Date','Bill no','Description','Vendor name','Class','Account','Amount']);
+  const frontendCreditRows=buildCreditImportRows(r.creditImportRows);
+  renderTable('tab-credits',frontendCreditRows,['Credit Date','Ref no','Description','Vendor name','Class','Account','Amount']);
+  renderTable('summary-table',r.summaryRows,['Metric','Value']);
   document.getElementById('download-all').disabled=false;
 }
 function renderTie(id,t){
@@ -717,9 +905,33 @@ function aoa(rows){
   });
   return ws;
 }
-function download(name,rows){
+function aoaHeaders(rows, headers){
+  const projected=(rows||[]).map(row=>{
+    const out={};
+    headers.forEach(header=>{out[header]=row[header]??'';});
+    return out;
+  });
+  if(!projected.length){
+    const ws=XLSX.utils.aoa_to_sheet([headers]);
+    ws['!autofilter']={ref:'A1:'+XLSX.utils.encode_col(headers.length-1)+'1'};
+    ws['!cols']=headers.map(header=>({wch:Math.max(header.length+2,12)}));
+    ws['!freeze']={xSplit:0,ySplit:1};
+    return ws;
+  }
+  const ws=XLSX.utils.json_to_sheet(projected,{header:headers,skipHeader:false});
+  ws['!autofilter']={ref:ws['!ref']};
+  const range=XLSX.utils.decode_range(ws['!ref']);
+  ws['!cols']=headers.map((header,i)=>{
+    let max=header.length;
+    projected.forEach(row=>{const v=row[header];if(v!=null)max=Math.max(max,String(v).length);});
+    return {wch:Math.min(max+2,45)};
+  });
+  ws['!freeze']={xSplit:0,ySplit:1};
+  return ws;
+}
+function download(name,sheetName,rows,headers){
   const wb=XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb,aoa(rows),name.includes('DELETE')?'DELETE':name.includes('MODIFY')?'MODIFY':name.includes('Products')?'Products':name.includes('Invoices')?'Invoices':name.includes('Bills')?'Bills':name.includes('Vendor')?'Vendor Credits':'Summary');
+  XLSX.utils.book_append_sheet(wb,aoaHeaders(rows,headers),sheetName);
   XLSX.writeFile(wb,name+'.xlsx');
 }
 function periodFileName(prefix){
@@ -728,14 +940,48 @@ function periodFileName(prefix){
 }
 document.getElementById('download-all').addEventListener('click',()=>{
   const r=state.result;if(!r)return;
-  download(periodFileName('DELETE'),r.deleteRows);
-  download(periodFileName('MODIFY'),[...r.modifiedInvoiceRows,...r.modifiedBillRows]);
-  download('IMPORT_0_Products_Trinity',r.missingRows);
-  download('IMPORT_1_Invoices_Trinity',r.invoiceImportRows);
-  download('IMPORT_2_Bills_Trinity',r.billImportRows);
-  download('IMPORT_3_VendorCredits_Trinity',r.creditImportRows);
+  const deleteHeaders=['#','Txn type','Number','Date','Customer / vendor','Amount','Reason','Confirm with pharmacy first?'];
+  const invoiceModifyHeaders=['#','Invoice No.','Date','Customer in books','Drug','Invoice total now','Drug amount (data)','Fee (data)','Class should be','Change customer to','Invoice total after','What to do'];
+  const billModifyHeaders=['#','Txn type','Bill no','Date','Vendor in books','Drug','Amount now','Change vendor to','Change class to','Change amount to','Amount after','What to do'];
+  const productHeaders=['Product/Service Name','Sales Description','SKU','Type','Sales Price / Rate','Income Account','Purchase Description','Purchase Cost','Expense Account','Quantity on Hand','Reorder Point','Inventory Asset Account','Quantity as-of Date'];
+  const invoiceHeaders=['DateFilled','Invoice No.','Description','Customer','Amount','Class'];
+  const billHeaders=['Bill Date','Bill no','Description','Vendor name','Class','Account','Amount'];
+  const creditHeaders=['Credit Date','Ref no','Description','Vendor name','Class','Account','Amount'];
+
+  download(periodFileName('DELETE'),'DELETE',r.deleteRows,deleteHeaders);
+
+  const modifyWb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(modifyWb,aoaHeaders(r.modifiedInvoiceRows,invoiceModifyHeaders),'Modify Invoices');
+  XLSX.utils.book_append_sheet(modifyWb,aoaHeaders(r.modifiedBillRows,billModifyHeaders),'Modify Bills');
+  XLSX.writeFile(modifyWb,periodFileName('MODIFY')+'.xlsx');
+
+  const productRows=buildProductImportRows(r.missingRows);
+  download('IMPORT_0_Products_Trinity','Products',productRows,productHeaders);
+
+  const exportInvoiceRows=buildInvoiceImportRows(r.invoiceImportRows);
+  download('IMPORT_1_Invoices_Trinity','Invoices',exportInvoiceRows,invoiceHeaders);
+
+  const exportBillRows=buildBillImportRows(r.billImportRows);
+  download('IMPORT_2_Bills_Trinity','Bills',exportBillRows,billHeaders);
+
+  if(r.creditImportRows&&r.creditImportRows.length){
+    const exportCreditRows=buildCreditImportRows(r.creditImportRows);
+    download('IMPORT_3_VendorCredits_Trinity','Vendor Credits',exportCreditRows,creditHeaders);
+  }
+
   const wb=XLSX.utils.book_new();
-  [['DELETE',r.deleteRows],['MODIFY Invoices',r.modifiedInvoiceRows],['MODIFY Bills',r.modifiedBillRows],['Missing Products',r.missingRows],['Sales Invoices',r.invoiceImportRows],['COGS Bills',r.billImportRows],['Vendor Credits',r.creditImportRows]].forEach(([n,rows])=>XLSX.utils.book_append_sheet(wb,aoa(rows),n));
+  const combinedSheets=[
+    ['DELETE',r.deleteRows,deleteHeaders],
+    ['Modify Invoices',r.modifiedInvoiceRows,invoiceModifyHeaders],
+    ['Modify Bills',r.modifiedBillRows,billModifyHeaders],
+    ['Products',productRows,productHeaders],
+    ['Invoices',exportInvoiceRows,invoiceHeaders],
+    ['Bills',exportBillRows,billHeaders]
+  ];
+  if(r.creditImportRows&&r.creditImportRows.length){
+    combinedSheets.push(['Vendor Credits',buildCreditImportRows(r.creditImportRows),creditHeaders]);
+  }
+  combinedSheets.forEach(([n,rows,headers])=>XLSX.utils.book_append_sheet(wb,aoaHeaders(rows,headers),n));
   XLSX.writeFile(wb,periodFileName('SOP5_Reconciliation')+'.xlsx');
 });
 </script>
