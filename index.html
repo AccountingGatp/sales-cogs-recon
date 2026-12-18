@@ -735,7 +735,7 @@ document.getElementById('download-all').addEventListener('click',()=>{
   download('IMPORT_2_Bills_Trinity',r.billImportRows);
   download('IMPORT_3_VendorCredits_Trinity',r.creditImportRows);
   const wb=XLSX.utils.book_new();
-  [['Summary',r.summaryRows],['DELETE',r.deleteRows],['MODIFY Invoices',r.modifiedInvoiceRows],['MODIFY Bills',r.modifiedBillRows],['Missing Products',r.missingRows],['Sales Invoices',r.invoiceImportRows],['COGS Bills',r.billImportRows],['Vendor Credits',r.creditImportRows]].forEach(([n,rows])=>XLSX.utils.book_append_sheet(wb,aoa(rows),n));
+  [['DELETE',r.deleteRows],['MODIFY Invoices',r.modifiedInvoiceRows],['MODIFY Bills',r.modifiedBillRows],['Missing Products',r.missingRows],['Sales Invoices',r.invoiceImportRows],['COGS Bills',r.billImportRows],['Vendor Credits',r.creditImportRows]].forEach(([n,rows])=>XLSX.utils.book_append_sheet(wb,aoa(rows),n));
   XLSX.writeFile(wb,periodFileName('SOP5_Reconciliation')+'.xlsx');
 });
 </script>
