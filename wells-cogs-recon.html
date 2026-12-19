@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wells Sales &amp; COGS Reconciliation</title>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --navy:#17324d; --blue:#1f75a8; --blue-2:#eaf4fb;
+      --green:#177c5a; --green-2:#e9f6f0; --red:#b33a3a;
+      --red-2:#fbeaea; --amber:#9a6700; --amber-2:#fff6d8;
+      --ink:#1d2935; --muted:#667085; --line:#d8e0e8; --bg:#f4f7fa;
+    }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:Segoe UI,Arial,sans-serif; color:var(--ink); background:var(--bg); }
+    .sidebar { position:fixed; inset:0 auto 0 0; width:220px; z-index:20; background:#123149; color:white; display:flex; flex-direction:column; box-shadow:3px 0 16px rgba(23,50,77,.12); }
+    .sidebar-brand { height:86px; display:flex; flex-direction:column; justify-content:center; padding:14px 18px; border-bottom:1px solid rgba(255,255,255,.12); }
+    .sidebar-brand strong { font-size:18px; letter-spacing:.02em; }
+    .sidebar-brand span { margin-top:4px; font-size:12px; opacity:.72; }
+    .sidebar-nav { padding:12px 10px; display:flex; flex-direction:column; gap:4px; overflow-y:auto; }
+    .nav-item { width:100%; padding:10px 12px; border-radius:7px; background:transparent; color:#dceaf4; text-align:left; font-size:13px; font-weight:600; }
+    .nav-item:hover { background:rgba(255,255,255,.1); filter:none; }
+    .nav-item.active { background:#2a6288; color:white; }
+    .nav-section { margin:10px 12px 3px; color:#91aec2; font-size:10px; text-transform:uppercase; letter-spacing:.12em; }
+    .app-shell { margin-left:220px; min-width:0; }
+    header { background:linear-gradient(135deg,var(--navy),#24577c); color:white; padding:16px 24px; }
+    header h1 { margin:0; font-size:24px; }
+    header p { margin:6px 0 0; opacity:.86; }
+    main { width:100%; max-width:none; margin:0; padding:16px; }
+    .panel { background:white; border:1px solid var(--line); border-radius:10px; box-shadow:0 2px 10px rgba(23,50,77,.06); }
+    .uploads { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; padding:10px; }
+    .upload { min-height:68px; border:1.5px dashed #9ab1c4; border-radius:8px; padding:9px 12px; cursor:pointer; transition:.15s; }
+    .upload:hover { border-color:var(--blue); background:#f8fbfd; }
+    .upload.drag { border-color:var(--blue); background:var(--blue-2); }
+    .upload strong { display:block; margin-bottom:5px; }
+    .upload span { color:var(--muted); font-size:13px; }
+    .upload input { display:none; }
+    .file-name { display:block; margin-top:5px!important; color:var(--green)!important; font-weight:600; }
+    .actions { display:flex; align-items:center; gap:10px; padding:0 10px 10px; }
+    button { border:0; border-radius:7px; padding:10px 15px; background:var(--blue); color:white; font-weight:600; cursor:pointer; }
+    button:hover { filter:brightness(.94); }
+    button.secondary { background:#edf2f6; color:var(--navy); }
+    button:disabled { opacity:.55; cursor:not-allowed; }
+    #status { margin-left:auto; color:var(--muted); font-size:13px; }
+    .cards { display:grid; grid-template-columns:repeat(5,1fr); gap:12px; margin:16px 0; }
+    .card { padding:14px; border-left:4px solid var(--blue); }
+    .card.red { border-left-color:var(--red); } .card.amber { border-left-color:var(--amber); }
+    .card.green { border-left-color:var(--green); }
+    .card label { display:block; color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+    .card b { display:block; margin-top:5px; font-size:21px; }
+    .tie-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:12px; margin:16px 0; }
+    .tie { padding:16px; }
+    .tie h3 { margin:0 0 12px; }
+    .tie-row { display:flex; justify-content:space-between; border-bottom:1px dotted var(--line); padding:7px 0; font-size:14px; }
+    .tie-row:last-child { border:0; }
+    .tie-pass { color:var(--green); font-weight:700; } .tie-fail { color:var(--red); font-weight:700; }
+    .notice { padding:12px 16px; margin:12px 0; border-radius:8px; background:var(--amber-2); border:1px solid #ecd98a; color:#704e00; }
+    .tabs { display:flex; gap:2px; border-bottom:1px solid var(--line); padding:0 10px; overflow:auto; }
+    .tab { background:none; color:var(--muted); border-radius:7px 7px 0 0; white-space:nowrap; }
+    .tab.active { background:var(--blue-2); color:var(--navy); }
+    .tab-content { display:none; padding:12px; }
+    .tab-content.active { display:block; }
+    .table-wrap { width:100%; max-height:520px; overflow:auto; border:1px solid var(--line); border-radius:7px; }
+    table { width:100%; min-width:100%; border-collapse:collapse; font-size:14px; }
+    th { position:sticky; top:0; z-index:1; background:#edf3f7; color:#44546a; text-align:left; }
+    th,td { border-bottom:1px solid #e8edf2; border-right:1px solid #edf1f4; padding:10px 11px; vertical-align:top; }
+    tr:hover td { background:#fafcfd; }
+    td.num, th.num { text-align:right; }
+    .badge { display:inline-block; padding:3px 7px; border-radius:999px; font-size:12px; font-weight:700; }
+    .badge.no { background:var(--green-2); color:var(--green); }
+    .badge.yes { background:var(--red-2); color:var(--red); }
+    .invoice-class-filter summary { list-style:none; }
+    .invoice-class-filter summary::-webkit-details-marker { display:none; }
+    @media(max-width:900px) { .sidebar { width:180px; } .app-shell { margin-left:180px; } .uploads,.cards,.tie-grid { grid-template-columns:1fr 1fr; } }
+    @media(max-width:620px) { .sidebar { position:static; width:100%; height:auto; } .sidebar-brand { height:64px; } .sidebar-nav { flex-direction:row; overflow-x:auto; } .nav-section { display:none; } .nav-item { width:auto; white-space:nowrap; } .app-shell { margin-left:0; } header{padding:16px} main{padding:12px}.uploads,.cards,.tie-grid{grid-template-columns:1fr}.actions{align-items:flex-start;flex-wrap:wrap}#status{width:100%;margin-left:0} }
+  </style>
+</head>
+<body>
+<aside class="sidebar">
+  <div class="sidebar-brand">
+    <strong>Wells Reconciliation</strong>
+  </div>
+  <nav class="sidebar-nav" aria-label="Application navigation">
+    <button class="nav-item active" type="button" data-nav="uploads">Wells Sales &amp; COGS Reconciliation</button>
+  </nav>
+</aside>
+<div class="app-shell">
+  <header>
+    <h1>Wells Sales &amp; COGS Reconciliation</h1>
+    <p>SQL vs QuickBooks General Ledger | standalone reconciliation workbook</p>
+  </header>
+  <main>
+  <section class="panel" id="uploads-section">
+    <div class="uploads">
+      <label class="upload" id="sql-drop">
+        <strong>1. Wells SQL Export</strong>
+        <span>Excel or CSV; sheet named wells</span>
+        <input id="sql-file" type="file" accept=".xlsx,.xls,.csv">
+        <span class="file-name" id="sql-name"></span>
+      </label>
+      <label class="upload" id="ledger-drop">
+        <strong>2. QBO General Ledger</strong>
+        <span>Excel export; header row 5</span>
+        <input id="ledger-file" type="file" accept=".xlsx,.xls">
+        <span class="file-name" id="ledger-name"></span>
+      </label>
+      <label class="upload" id="products-drop">
+        <strong>3. QBO Products &amp; Services</strong>
+        <span>CSV or Excel product list</span>
+        <input id="products-file" type="file" accept=".csv,.xlsx,.xls">
+        <span class="file-name" id="products-name"></span>
+      </label>
+    </div>
+    <div class="actions">
+      <button id="process" disabled>Run reconciliation</button>
+      <button id="download-all" class="secondary" disabled>Download all Excel files</button>
+      <span id="status">Select all three files.</span>
+    </div>
+  </section>
+
+  <div id="results" style="display:none">
+    <section class="cards" id="summary-section">
+      <div class="card panel"><label>Period</label><b id="period">-</b></div>
+      <div class="card red panel"><label>DELETE rows</label><b id="delete-count">0</b></div>
+      <div class="card amber panel"><label>MODIFY rows</label><b id="modify-count">0</b></div>
+      <div class="card panel"><label>Invoices to import</label><b id="invoice-count">0</b></div>
+      <div class="card green panel"><label>Missing products</label><b id="product-count">0</b></div>
+    </section>
+    <div class="notice" id="warnings"></div>
+    <section class="panel" id="outputs-section">
+      <div class="tabs">
+        <button class="tab active" data-tab="delete">DELETE</button>
+        <button class="tab" data-tab="modify-invoices">MODIFY Invoices</button>
+        <button class="tab" data-tab="modify-bills">MODIFY Bills</button>
+        <button class="tab" data-tab="products">Missing Products</button>
+        <button class="tab" data-tab="invoices">Sales Invoices</button>
+        <button class="tab" data-tab="bills">COGS Bills</button>
+        <button class="tab" data-tab="credits">Vendor Credits</button>
+        <button class="tab" data-tab="summary">Summary</button>
+      </div>
+      <div class="tab-content active" id="tab-delete"></div>
+      <div class="tab-content" id="tab-modify-invoices"></div>
+      <div class="tab-content" id="tab-modify-bills"></div>
+      <div class="tab-content" id="tab-products"></div>
+      <div class="tab-content" id="tab-invoices">
+        <div id="invoice-controls" style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
+          <input id="invoice-search" type="search" placeholder="Search Invoice Number or Description" aria-label="Search Sales Invoices" style="min-width:260px;padding:8px">
+        </div>
+        <div id="invoice-table"></div>
+      </div>
+      <div class="tab-content" id="tab-bills"></div>
+      <div class="tab-content" id="tab-credits"></div>
+      <div class="tab-content" id="tab-summary">
+        <section class="tie-grid" id="ties-section">
+          <div class="tie panel"><h3>Sales tie-out</h3><div id="sales-tie"></div></div>
+          <div class="tie panel"><h3>COGS tie-out</h3><div id="cogs-tie"></div></div>
+        </section>
+        <div id="summary-table"></div>
+      </div>
+    </section>
+  </div>
+</main>
+</div>
+<script>
+const state={files:{},result:null};
+const $=id=>document.getElementById(id);
+
+['sql','ledger','products'].forEach(id=>{
+  const input=$(id+'-file'),label=$(id+'-drop');
+  input.addEventListener('change',e=>e.target.files[0]&&setFile(id,e.target.files[0]));
+  ['dragenter','dragover'].forEach(n=>label.addEventListener(n,e=>{e.preventDefault();label.classList.add('drag')}));
+  ['dragleave','drop'].forEach(n=>label.addEventListener(n,e=>{e.preventDefault();label.classList.remove('drag')}));
+  label.addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(f)setFile(id,f)});
+});
+function setFile(id,file){
+  state.files[id]=file;$(id+'-name').textContent=file.name;
+  $('process').disabled=!(state.files.sql&&state.files.ledger&&state.files.products);
+  if(state.files.sql&&state.files.ledger&&state.files.products)$('status').textContent='Ready to reconcile.';
+}
+document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('.tab,.tab-content').forEach(x=>x.classList.remove('active'));
+  b.classList.add('active');$('tab-'+b.dataset.tab).classList.add('active');
+}));
+
+async function readWB(file){
+  const wb=XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:true});return wb;
+}
+async function readSQL(file){
+  const wb=await readWB(file),sn=wb.SheetNames.find(n=>n.trim().toLowerCase().includes('wells'))||wb.SheetNames[0];
+  const ws=wb.Sheets[sn],rows=XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:true});
+  let headerRow=-1;
+  for(let i=0;i<rows.length;i++)if(rows[i][0]&&String(rows[i][0]).trim().toLowerCase()==='filldate'){headerRow=i;break}
+  if(headerRow<0)throw new Error('Wells SQL sheet must contain FillDate in column A.');
+  const h=rows[headerRow];
+  return rows.slice(headerRow+1).filter(r=>r.some(v=>v!=='')).map(r=>{const o={};h.forEach((name,i)=>o[String(name||'').trim()]=r[i]??'');return o});
+}
+async function readLedger(file){
+  const wb=await readWB(file),ws=wb.Sheets[wb.SheetNames[0]],matrix=XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:true});
+  let hr=-1;
+  for(let i=0;i<Math.min(matrix.length,20);i++)if(matrix[i].some(v=>String(v).trim().toLowerCase()==='distribution account')){hr=i;break}
+  if(hr<0)throw new Error('Ledger header row not found (expected Distribution account on row 5).');
+  const h=matrix[hr].map(v=>String(v||'').trim()),rows=[];
+  matrix.slice(hr+1).forEach(r=>{if(r.some(v=>v!=='')){const o={};h.forEach((name,i)=>o[name]=r[i]??'');rows.push(o)}});return rows;
+}
+async function readProducts(file){
+  let wb;
+  if(file.name.toLowerCase().endsWith('.csv'))wb=XLSX.read(await file.text(),{type:'string'});else wb=await readWB(file);
+  const ws=wb.Sheets[wb.SheetNames[0]];
+  return XLSX.utils.sheet_to_json(ws,{defval:'',raw:true});
+}
+
+function clean(v){return v==null?'':String(v).trim()}
+function nullish(v){const s=clean(v).toLowerCase();return s===''||s==='null'||s==='n/a'}
+function num(v){if(nullish(v))return null;const n=typeof v==='number'?v:Number(String(v).replace(/[$,\s]/g,''));return Number.isFinite(n)?n:null}
+function round2(v){return Math.round((Number(v||0)+Number.EPSILON)*100)/100}
+function halfCmp(a,b){return Math.abs(round2(a)-round2(b))<=0.005}
+function norm(v){return clean(v).replace(/[.,'"&()-]/g,' ').replace(/\s+/g,' ').trim().toLowerCase()}
+function text(v){if(v==null||v==='')return '';return String(typeof v==='number'?Math.trunc(v):v).replace(/\.0$/,'')}
+function serial(v){
+  if(v instanceof Date&&!isNaN(v))return Math.floor((Date.UTC(v.getFullYear(),v.getMonth(),v.getDate())-Date.UTC(1899,11,30))/86400000);
+  if(typeof v==='number')return Math.floor(v);
+  const d=new Date(v);return isNaN(d)?null:Math.floor((Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())-Date.UTC(1899,11,30))/86400000);
+}
+function dateObj(v){
+  if(v instanceof Date)return v;
+  if(typeof v==='number'){const d=new Date(Date.UTC(1899,11,30));d.setUTCDate(d.getUTCDate()+Math.floor(v));return d}
+  const d=new Date(v);return isNa(d)?null:d;
+}
+function dateText(v){const d=dateObj(v);return d&&!isNa(d)?d.toISOString().slice(10?0:0,10):''}
+function isNa(d){return d instanceof Date&&!isNaN(d)?false:true}
+function money(v){return '$'+round2(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}
+function key(rx,date){return text(rx)+String(serial(date))}
+function strip(v){return clean(v).replace(/_[12]$/i,'')}
+function esc(v){return String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
+
+$('process').addEventListener('click',async()=>{
+  $('status').textContent='Reading files...';
+  try{
+    const [sqlRows,ledgerRows,productRows]=await Promise.all([readSQL(state.files.sql),readLedger(state.files.ledger),readProducts(state.files.products)]);
+    state.result=reconcile(sqlRows,ledgerRows,productRows);
+    render(state.result);$('status').textContent='Reconciliation complete.';
+  }catch(e){console.error(e);$('status').textContent='Error: '+e.message}
+});
+
+function reconcile(sqlRows,ledgerRows,productRows){
+  const sql=sqlRows.map(r=>({
+    rx:text(r.Rxnumber),date:r.FillDate,serial:serial(r.FillDate),key:key(r.Rxnumber,r.FillDate),
+    drug:clean(r.DrugName),ce:nullish(r.CoveredEntity)?null:clean(r.CoveredEntity),
+    plan:clean(r.Plan1Name),total:num(r.Total),fee:(num(r.Total)==null)?0:(num(r.FeePaid)==null?0:round2(num(r.FeePaid))),cogs:round2(num(r.COGS)||0),raw:r
+  })).filter(r=>r.serial!=null&&r.rx);
+  if(!sql.length)throw new Error('No valid Wells SQL rows found. Check FillDate and Rxnumber columns.');
+  sql.sort((a,b)=>a.serial-b.serial);
+  const periodStart=sql[0].serial,ledgerEnd=ledgerRows.map(r=>serial(r['Transaction date'])).filter(v=>v!=null).reduce((m,v)=>m==null?v:Math.max(m,v),null);
+  if(ledgerEnd==null)throw new Error('No ledger transaction dates found.');
+  const ledger=ledgerRows.map(r=>({
+    account:clean(r['Distribution account']),date:r['Transaction date'],serial:serial(r['Transaction date']),
+    type:clean(r['Transaction type']),num:text(r.Num),name:clean(r.Name),description:clean(r.Description),
+    split:clean(r.Split),amount:num(r.Amount)||0
+  })).filter(r=>r.serial!=null&&r.serial>=periodStart&&r.serial<=ledgerEnd);
+
+  const invoices=new Map();
+  ledger.filter(r=>norm(r.type)==='invoice').forEach(r=>{
+    const base=strip(r.num);if(!base)return;
+    if(!invoices.has(base))invoices.set(base,{base,nums:new Set(),lines:[],ar:0,names:new Set(),dates:new Set()});
+    const g=invoices.get(base);g.nums.add(r.num);g.names.add(r.name);g.dates.add(r.serial);
+    if(/accounts receivable/i.test(r.account))g.ar+=r.amount;else g.lines.push(r);
+  });
+  const bills=new Map();
+  ledger.filter(r=>['bill','vendor credit'].includes(norm(r.type))).forEach(r=>{
+    if(!r.num)return;if(!bills.has(r.num))bills.set(r.num,{num:r.num,type:r.type,lines:[],ap:0,names:new Set(),dates:new Set(),accounts:new Set()});
+    const g=bills.get(r.num);g.names.add(r.name);g.dates.add(r.serial);g.accounts.add(r.account);
+    if(/accounts payable/i.test(r.account))g.ap+=r.amount;else g.lines.push(r);
+  });
+
+  const deletes=[],invoiceMods=[],billMods=[],invoiceImports=[],billImports=[],creditImports=[],missingProducts=[];
+  function invoiceExpected(r){
+    let cls='Consolidated:Non 340B',income='Sales - Non 340B';
+    if(norm(r.ce)==='fpcc'){cls='Consolidated:FPCC';income='Sales - FPCC'}
+    if(norm(r.ce)==='sagebrush'||norm(r.ce)==='sagebrush health'){cls='Consolidated:Sagebrush Health';income='Sales - Sagebrush Health'}
+    return{cls,income,customer:(!r.plan||norm(r.plan)==='cash')?'Cash':r.plan,total:r.total==null?0:round2(r.total),fee:r.fee||0};
+  }
+  function billExpected(r){
+    if(norm(r.ce)==='fpcc')return{vendor:'FPCC',account:'Purchase Medicines - FPCC',cls:'Consolidated:FPCC'};
+    if(norm(r.ce)==='sagebrush'||norm(r.ce)==='sagebrush health')return{vendor:'Sagebrush',account:'Purchase Medicines - Sagebrush',cls:'Consolidated:Sagebrush Health'};
+    return{vendor:'AmeriSource',account:'Purchase Medicines - Amerisource',cls:'Consolidated:Non 340B'};
+  }
+
+  sql.forEach(r=>{
+    const exp=invoiceExpected(r),g=invoices.get(r.key),expectedTotal=round2(exp.total+exp.fee);
+    if(!g){
+      if(r.total!=null&&(exp.total!==0||exp.fee!==0)){
+        invoiceImports.push({DateFilled:dateText(r.date),'Invoice No.':r.key,Description:r.drug,Customer:exp.customer,Amount:exp.total,Class:exp.cls});
+        if(exp.fee!==0)invoiceImports.push({DateFilled:dateText(r.date),'Invoice No.':r.key,Description:'Fees',Customer:exp.customer,Amount:exp.fee,Class:exp.cls});
+      }
+    }else{
+      const changes=[];
+      const drugLines=g.lines.filter(x=>!/transaction fee|fees/i.test(x.account)&&!/transaction fee|fees/i.test(x.description));
+      const feeLines=g.lines.filter(x=>/transaction fee|fees/i.test(x.account)||/transaction fee|fees/i.test(x.description));
+      const drugNow=round2(drugLines.reduce((s,x)=>s+x.amount,0));
+      if(!halfCmp(drugNow,exp.total))changes.push('change drug line A -> '+exp.total.toFixed(2));
+      if(exp.fee!==0&&feeLines.length===0)changes.push('add line product Fees, amount '+exp.fee.toFixed(2));
+      if(exp.fee===0&&feeLines.length)changes.push('remove fee line');
+      if(exp.fee!==0&&feeLines.some(x=>norm(x.account).startsWith('sales')))changes.push('change fee line product to Fees');
+      const wrongIncome=drugLines.filter(x=>!(/sales - fpcc/i.test(x.account)||/sales - non 340b/i.test(x.account))).length>0 ||
+        (exp.income==='Sales - FPCC'&&drugLines.some(x=>!/sales - fpcc/i.test(x.account))) ||
+        (exp.income==='Sales - Non 340B'&&drugLines.some(x=>!/sales - non 340b/i.test(x.account)));
+      if(wrongIncome)changes.push('change drug line product to '+exp.income);
+      if([...g.names].some(n=>norm(n)!==norm(exp.customer)))changes.push('customer -> '+exp.customer);
+      if([...g.dates].some(d=>d!==r.serial))changes.push('date -> '+dateText(r.date));
+      if(changes.length)invoiceMods.push({
+        '#':'','Invoice No.':g.base,'Date':dateText(r.date),'Customer in books':[...g.names].join(' / '),
+        'Invoice total now':round2(g.ar),'Change customer to':exp.customer,'Drug line (description)':r.drug,
+        'Drug line amount now':drugNow,'Change drug line amount to':exp.total,
+        'Change drug line product to':exp.income,'Drug line income account after':exp.income,
+        'Change fee line product to':exp.fee!==0?'Fees':'','Invoice total after':expectedTotal,
+        'What to do':changes.join('; ')
+      });
+    }
+  });
+
+  sql.forEach(r=>{
+    const exp=billExpected(r),g=bills.get(r.key);
+    if(r.cogs===0)return;
+    if(!g){
+      (r.cogs<0?creditImports:billImports).push({Date:r.date,Key:r.key,Drug:r.drug,Exp:exp,Amount:Math.abs(r.cogs)});
+      return;
+    }
+    const bookedNegative=g.ap<0;
+    if((r.cogs<0)!==bookedNegative){
+      if(!deletes.some(d=>d.Number===g.num))deletes.push({Txn:'',Number:g.num,Date:[...g.dates][0],Vendor:[...g.names][0],Amount:g.ap,Reason:'Wrong transaction type; delete and re-import correct type',Confirm:'Yes',SubType:g.type});
+      (r.cogs<0?creditImports:billImports).push({Date:r.date,Key:r.key,Drug:r.drug,Exp:exp,Amount:Math.abs(r.cogs)});
+      return;
+    }
+    const changes=[];
+    if([...g.names].some(n=>norm(n)!==norm(exp.vendor)))changes.push('change vendor to '+exp.vendor);
+    if([...g.accounts].some(a=>norm(a)!==norm(exp.account)))changes.push('change account to '+exp.account);
+    if(!halfCmp(g.ap,r.cogs))changes.push('change amount to '+r.cogs.toFixed(2)+'; confirm SQL COGS is final');
+    if([...g.dates].some(d=>d!==r.serial))changes.push('change date to '+dateText(r.date));
+    if(changes.length)billMods.push({
+      '#':'','Txn type':g.type,'Bill no':g.num,'Date':dateText(r.date),'Vendor in books':[...g.names].join(' / '),
+      'Account in books':[...g.accounts].join(' / '),'Amount now':round2(g.ap),'Change vendor to':exp.vendor,
+      'Change account to':exp.account,'Change amount to':r.cogs,'Amount after':r.cogs,'What to do':changes.join('; ')
+    });
+  });
+
+  ledger.filter(r=>r.type&&['invoice','bill','vendor credit'].includes(norm(r.type))).forEach(r=>{
+    const base=strip(r.num);
+    const inSQL=sql.some(s=>s.key===base||s.key===r.num);
+    if(!inSQL){
+      const sameRxOtherDate=norm(r.type)==='invoice'&&sql.some(s=>text(s.rx)==text(String(r.num).match(/^\d+/)?.[0]||'')&&s.serial!==r.serial);
+      deletes.push({Txn:r.type,Number:r.num,Date:r.serial,Vendor:r.name,Amount:r.amount,Reason:sameRxOtherDate?'Same Rx booked on another date':'Ledger transaction not found in SQL data',Confirm:sameRxOtherDate?'No':'Yes',SubType:''});
+    }
+  });
+
+  const productNames=new Set(productRows.map(r=>{
+    const k=Object.keys(r).find(k=>/product.?service.?name/i.test(k)||/^name$/i.test(k));return norm(k?r[k]:Object.values(r)[0]);
+  }).filter(Boolean));
+  invoiceImports.forEach(x=>{if(x.Description!=='Fees'&&x.Description&&!productNames.has(norm(x.Description)))missingProducts.push(x.Description)});
+  const missingRows=[...new Set(missingProducts)].map((name,i)=>{
+    let totalCE=new Set(sql.filter(r=>norm(r.drug)==norm(name)).map(r=>r.ce));
+    let income='Sales - Non 340B';
+    if([...totalCE].length&&[...totalCE].every(v=>norm(v)==='fpcc'))income='Sales - FPCC';
+    return{'#':i+1,'Product/Service Name':name,'Sales Description':name,'SKU':'','Type':'Non-inventory','Sales Price / Rate':'','Income Account':income,'Purchase Description':'','Purchase Cost':'','Expense Account':'','Quantity on Hand':'','Reorder Point':'','Inventory Asset Account':'','Quantity as-of Date':''};
+  });
+  const billRows=billImports.map((x,i)=>{
+    return{'#':i+1,'Txn type':'Bill','Bill no':x.Key,'Bill date':dateText(x.Date),'Vendor':x.Exp.vendor,'Description':x.Drug,'Account':x.Exp.account,'Class':x.Exp.cls,'Amount':round2(x.Amount)};
+  });
+  const creditRows=creditImports.map((x,i)=>{
+    return{'#':i+1,'Txn type':'Vendor Credit','Vendor Credit no':x.Key,'Vendor Credit date':dateText(x.Date),'Vendor':x.Exp.vendor,'Description':x.Drug,'Account':x.Exp.account,'Class':x.Exp.cls,'Amount':round2(x.Amount)};
+  });
+  const deleteRows=deletes.map((d,i)=>({'#':i+1,'Txn type':d.SubType||d.Txn,'Number':d.Number,'Date':dateText(d.Date),'Vendor / customer':d.Vendor,'Amount':round2(d.Amount),'Reason':d.Reason,'Confirm with pharmacy first?':d.Confirm,'After deleting':''}));
+  deleteRows.forEach((r,i)=>r['#']=i+1);
+  invoiceMods.forEach((r,i)=>r['#']=i+1);billMods.forEach((r,i)=>r['#']=i+1);
+
+  const ledgerSales=round2(ledger.filter(r=>norm(r.type)==='invoice'&&/accounts receivable/i.test(r.account)).reduce((s,r)=>s+r.amount,0));
+  const sqlSales=round2(sql.reduce((s,r)=>s+(r.total==null?0:r.total)+(r.fee||0),0));
+  const deleteSales=round2(deleteRows.filter(r=>norm(r['Txn type'])==='invoice').reduce((s,r)=>s+Math.abs(r.Amount||0),0));
+  const importSales=round2(invoiceImports.reduce((s,r)=>s+(r.Amount||0),0));
+  const modifySales=round2(invoiceMods.reduce((s,r)=>s+(r['Invoice total after']||0)-(r['Invoice total now']||0),0));
+  const salesAfter=round2(ledgerSales-deleteSales+modifySales+importSales),salesDiff=round2(sqlSales-salesAfter);
+
+  const ledgerBills=round2(ledger.filter(r=>norm(r.type)==='bill'&&/accounts payable/i.test(r.account)).reduce((s,r)=>s+r.amount,0));
+  const ledgerCredits=round2(ledger.filter(r=>norm(r.type)==='vendor credit'&&/accounts payable/i.test(r.account)).reduce((s,r)=>s+r.amount,0));
+  const ledgerCOGS=round2(ledgerBills-Math.abs(ledgerCredits));
+  const sqlCOGS=round2(sql.reduce((s,r)=>s+r.cogs,0));
+  const deleteCOGS=round2(deleteRows.filter(r=>['bill','vendor credit'].includes(norm(r['Txn type']))).reduce((s,r)=>s+(r.Amount||0),0));
+  const modifyCOGS=round2(billMods.reduce((s,r)=>s+(r['Amount after']||0)-(r['Amount now']||0),0));
+  const importCOGS=round2(billRows.reduce((s,r)=>s+(r.Amount||0),0)-creditRows.reduce((s,r)=>s+(r.Amount||0),0));
+  const cogsAfter=round2(ledgerCOGS-deleteCOGS+modifyCOGS+importCOGS),cogsDiff=round2(sqlCOGS-cogsAfter);
+  const summary=[
+    {'Metric':'Period','Value':dateText(periodStart)+' to '+dateText(ledgerEnd)},
+    {'Metric':'SQL sales total','Value':sqlSales},{'Metric':'Ledger sales in period','Value':ledgerSales},
+    {'Metric':'Sales after reconciliation','Value':salesAfter},{'Metric':'Sales tie-out difference','Value':salesDiff},
+    {'Metric':'SQL COGS total','Value':sqlCOGS},{'Metric':'Ledger COGS net in period','Value':ledgerCOGS},
+    {'Metric':'COGS after reconciliation','Value':cogsAfter},{'Metric':'COGS tie-out difference','Value':cogsDiff},
+    {'Metric':'Rows after ledger end','Value':sql.filter(r=>r.serial>ledgerEnd).length}
+  ];
+  return{period:dateText(periodStart)+' to '+dateText(ledgerEnd),deleteRows,invoiceMods,billMods,missingRows,invoiceImports,billRows,creditRows,summary,
+    sales:{ledger:ledgerSales,expected:sqlSales,after:salesAfter,diff:salesDiff,delete:deleteSales,modify:modifySales,imports:importSales},
+    cogs:{ledger:ledgerCOGS,expected:sqlCOGS,after:cogsAfter,diff:cogsDiff,delete:deleteCOGS,modify:modifyCOGS,imports:importCOGS},
+    ledgerEnd,sql
+  };
+}
+
+function table(container,rows,headers){
+  const cols=headers||Object.keys(rows[0]||{}),el=$(container);
+  el.innerHTML='<div class="table-wrap"><table><thead><tr>'+cols.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+
+    (rows.length?rows.map(r=>'<tr>'+cols.map(h=>'<td>'+esc(typeof r[h]==='number'?r[h].toFixed(2):r[h])+'</td>').join('')+'</tr>').join(''):
+    '<tr><td colspan="'+cols.length+'">No rows</td></tr>')+'</tbody></table></div>';
+}
+function tie(container,t){
+  const pass=Math.abs(t.diff)<=0.005;
+  $(container).innerHTML=[
+    ['Ledger in period',t.ledger],['SQL / expected',t.expected],['After deletes, modifies and imports',t.after],['Difference',t.diff]
+  ].map((x,i)=>'<div class="tie-row"><span>'+x[0]+'</span><b class="'+(i===3?(pass?'tie-pass':'tie-fail'):'')+'">'+money(x[1])+'</b></div>').join('')+
+  '<div class="tie-row"><span>Status</span><b class="'+(pass?'tie-pass':'tie-fail')+'">'+(pass?'TIED - 0.00':'NOT TIED')+'</b></div>';
+}
+function render(r){
+  $('results').style.display='block';$('period').textContent=r.period;$('delete-count').textContent=r.deleteRows.length;
+  $('modify-count').textContent=r.invoiceMods.length+r.billMods.length;$('invoice-count').textContent=r.invoiceImports.filter(x=>x.Description!=='Fees').length;
+  $('product-count').textContent=r.missingRows.length;tie('sales-tie',r.sales);tie('cogs-tie',r.cogs);
+  const warnings=[
+    'Modify is preferred to delete-and-reimport because it preserves invoice and bill payments.',
+    'COGS amount changes assume the SQL COGS values are final.',
+    'If a tagged Wells pull is not available, review FPCC-named drugs with CoveredEntity NULL before importing.',
+    'After applying actions, re-run the full reconciliation and compare with the previous lists.'
+  ];$('warnings').innerHTML=warnings.map(w=>'• '+esc(w)).join('<br>');
+  table('tab-delete',r.deleteRows,['#','Txn type','Number','Date','Vendor / customer','Amount','Reason','Confirm with pharmacy first?','After deleting']);
+  table('tab-modify-invoices',r.invoiceMods,['#','Invoice No.','Date','Customer in books','Invoice total now','Change customer to','Drug line (description)','Drug line amount now','Change drug line amount to','Change drug line product to','Drug line income account after','Change fee line product to','Invoice total after','What to do']);
+  table('tab-modify-bills',r.billMods,['#','Txn type','Bill no','Date','Vendor in books','Account in books','Amount now','Change vendor to','Change account to','Change amount to','Amount after','What to do']);
+  table('tab-products',r.missingRows,['#','Product/Service Name','Sales Description','SKU','Type','Sales Price / Rate','Income Account','Purchase Description','Purchase Cost','Expense Account','Quantity on Hand','Reorder Point','Inventory Asset Account','Quantity as-of Date']);
+  table('tab-invoices',r.invoiceImports,['DateFilled','Invoice No.','Description','Customer','Amount','Class']);
+  table('tab-bills',r.billRows,['#','Txn type','Bill no','Bill date','Vendor','Description','Account','Class','Amount']);
+  table('tab-credits',r.creditRows,['#','Txn type','Vendor Credit no','Vendor Credit date','Vendor','Description','Account','Class','Amount']);
+  table('summary-table',r.summary,['Metric','Value']);$('download-all').disabled=false;
+}
+
+function aoa(headers,rows){
+  const projected=rows.map(row=>{const o={};headers.forEach(h=>o[h]=row[h]??'');return o});
+  const ws=XLSX.utils.json_to_sheet(projected,{header:headers,skipHeader:false});
+  ws['!freeze']={xSplit:0,ySplit:1};ws['!autofilter']={ref:ws['!ref']};
+  ws['!cols']=headers.map(h=>({wch:Math.min(Math.max(h.length+2,12),45)}));return ws;
+}
+function save(name,sheet,headers,rows){const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,aoa(headers,rows),sheet);XLSX.writeFile(wb,name+'.xlsx')}
+function prefix(name){const p=state.result.period.replace(/[^0-9A-Za-z]+/g,'_').replace(/^_|_$/g,'');return name+'_Wells_'+p}
+
+$('download-all').addEventListener('click',()=>{
+  const r=state.result;if(!r)return;
+  save(prefix('DELETE_Wells'),'DELETE',['#','Txn type','Number','Date','Vendor / customer','Amount','Reason','Confirm with pharmacy first?','After deleting'],r.deleteRows);
+  const mwb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(mwb,aoa(['#','Invoice No.','Date','Customer in books','Invoice total now','Change customer to','Drug line (description)','Drug line amount now','Change drug line amount to','Change drug line product to','Drug line income account after','Change fee line product to','Invoice total after','What to do'],r.invoiceMods),'Modify Invoices');
+  XLSX.utils.book_append_sheet(mwb,aoa(['#','Txn type','Bill no','Date','Vendor in books','Account in books','Amount now','Change vendor to','Change account to','Change amount to','Amount after','What to do'],r.billMods),'Modify Bills');
+  XLSX.writeFile(mwb,prefix('MODIFY_Wells')+'.xlsx');
+
+  save('IMPORT_1_Products_Wells','Products',['#','Product/Service Name','Sales Description','SKU','Type','Sales Price / Rate','Income Account','Purchase Description','Purchase Cost','Expense Account','Quantity on Hand','Reorder Point','Inventory Asset Account','Quantity as-of Date'],r.missingRows);
+  save(prefix('IMPORT_2_Invoices_Wells'),'Invoices',['DateFilled','Invoice No.','Description','Customer','Amount','Class'],r.invoiceImports);
+  save(prefix('IMPORT_3_Bills_Wells'),'Bills',['#','Txn type','Bill no','Bill date','Vendor','Description','Account','Class','Amount'],r.billRows);
+  save(prefix('IMPORT_4_VendorCredits_Wells'),'Vendor Credits',['#','Txn type','Vendor Credit no','Vendor Credit date','Vendor','Description','Account','Class','Amount'],r.creditRows);
+
+  const wb=XLSX.utils.book_new();
+  [['DELETE',r.deleteRows,['#','Txn type','Number','Date','Vendor / customer','Amount','Reason','Confirm with pharmacy first?','After deleting']],
+   ['Modify Invoices',r.invoiceMods,['#','Invoice No.','Date','Customer in books','Invoice total now','Change customer to','Drug line (description)','Drug line amount now','Change drug line amount to','Change drug line product to','Drug line income account after','Change fee line product to','Invoice total after','What to do']],
+   ['Modify Bills',r.billMods,['#','Txn type','Bill no','Date','Vendor in books','Account in books','Amount now','Change vendor to','Change account to','Change amount to','Amount after','What to do']],
+   ['Summary',r.summary,['Metric','Value']]].forEach(([n,rows,h])=>XLSX.utils.book_append_sheet(wb,aoa(h,rows),n));
+  XLSX.writeFile(wb,prefix('SOP6_Reconciliation')+'.xlsx');
+});
+
+</script>
+
+</body>
+</html>
